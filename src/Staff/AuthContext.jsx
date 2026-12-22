@@ -1,58 +1,53 @@
 import React, { useEffect, useState } from 'react';
-import { supabase } from '../lib/supabaseClient';
+import { api } from '../lib/api';
 import { AuthContext } from './useAuth';
 
 // Shares "who is logged in and what is their role" with every staff page.
-// NOTE: this only decides what to SHOW. The database rules decide what is ALLOWED.
+// NOTE: this only decides what to SHOW. The backend (server/) decides what is ALLOWED.
 export function AuthProvider({ children }) {
   // undefined = still checking, null = logged out, object = logged in
   const [session, setSession] = useState(undefined);
-  // { userId, data } so we know which user the loaded profile belongs to
-  const [profileState, setProfileState] = useState(null);
+  // { id, email, full_name, role, is_active } from the backend
+  const [profile, setProfile] = useState(null);
 
-  // 1. Find out if someone is already logged in, and listen for login/logout
-  useEffect(() => {
-    if (!supabase) {
-      setSession(null);
-      return;
-    }
-    supabase.auth.getSession().then(({ data }) => setSession(data.session));
-    const { data } = supabase.auth.onAuthStateChange((_event, newSession) => {
-      setSession(newSession);
-    });
-    return () => data.subscription.unsubscribe();
-  }, []);
+  const applyUser = (user) => {
+    setSession(user ? { user } : null);
+    setProfile(user || null);
+  };
 
-  // 2. When the logged-in user changes, load their profile (role, name, active)
-  const userId = session?.user?.id;
+  // 1. Find out if someone is already logged in (the browser sends the login cookie)
   useEffect(() => {
-    if (!userId) return;
     let cancelled = false;
-    supabase
-      .from('profiles')
-      .select('id, full_name, email, role, is_active')
-      .eq('id', userId)
-      .maybeSingle()
-      .then(({ data, error }) => {
-        if (!cancelled) setProfileState({ userId, data: error ? null : data });
-      });
+    api('/auth/me')
+      .then((data) => !cancelled && applyUser(data.user))
+      .catch(() => !cancelled && applyUser(null));
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, []);
 
-  const profile = userId && profileState?.userId === userId ? profileState.data : null;
-  const loading = session === undefined || (Boolean(userId) && profileState?.userId !== userId);
-  // Inactive staff, or staff without a role, get no access
+  const loading = session === undefined;
+  // Inactive staff, or staff without a role, get no access (the backend sends role = null)
   const role = profile?.is_active ? profile.role : null;
 
+  // Returns null on success, or { status, message } on failure
   const signIn = async (email, password) => {
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return error;
+    try {
+      const data = await api('/auth/login', { method: 'POST', body: { email, password } });
+      applyUser(data.user);
+      return null;
+    } catch (error) {
+      return { status: error.status, message: error.message };
+    }
   };
 
   const signOut = async () => {
-    await supabase.auth.signOut();
+    try {
+      await api('/auth/logout', { method: 'POST' });
+    } catch {
+      // Even if the server can't be reached, show the user as logged out
+    }
+    applyUser(null);
   };
 
   return (

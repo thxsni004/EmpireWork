@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Navigate, Link, useLocation } from 'react-router-dom';
 import { Spinner } from 'react-bootstrap';
-import { isSupabaseConfigured } from '../lib/supabaseClient';
 import { businessInfo } from '../Constants/BusinessInfo';
 import { useAuth } from './useAuth';
 import { roleHome } from './staffMenus';
@@ -26,11 +25,9 @@ function Login() {
     setSubmitting(false);
     if (loginError) {
       // Same message for wrong email or wrong password, so we don't reveal which accounts exist
-      setError(
-        loginError.message?.includes('Invalid login')
-          ? 'Invalid email or password.'
-          : 'Login failed. Please check your connection and try again.'
-      );
+      if (loginError.status === 401) setError('Invalid email or password.');
+      else if (loginError.status === 429) setError(loginError.message); // too many attempts
+      else setError('Login failed. Please check your connection and try again.');
     }
   };
 
@@ -43,14 +40,7 @@ function Login() {
 
   let content;
 
-  if (!isSupabaseConfigured) {
-    content = (
-      <div className='alert alert-warning mb-0'>
-        The staff portal is not set up yet. Add the Supabase values to the <code>.env</code> file
-        (see <code>.env.example</code>) and restart the site.
-      </div>
-    );
-  } else if (loading) {
+  if (loading) {
     content = (
       <div className='text-center py-4'>
         <Spinner animation='border' className='text-secondary' />
